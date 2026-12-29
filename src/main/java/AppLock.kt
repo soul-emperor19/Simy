@@ -360,6 +360,7 @@ class AppLockService:Service(){
             activeUntil=end
             if(!power.isInteractive || keyguard.isKeyguardLocked){
                 hideCover()
+                foreground=null
                 delay(500)
                 continue
             }
@@ -370,20 +371,22 @@ class AppLockService:Service(){
                 val event=UsageEvents.Event()
                 while(events!=null && events.hasNextEvent()){
                     events.getNextEvent(event)
-                    when(event.eventType){
-                        UsageEvents.Event.ACTIVITY_RESUMED -> top=event.packageName
-                        UsageEvents.Event.ACTIVITY_PAUSED -> if(top==event.packageName)top=null
+                    if(event.eventType==UsageEvents.Event.ACTIVITY_RESUMED){
+                        val pkg=event.packageName
+                        if(!pkg.isNullOrBlank() && pkg!="com.android.systemui"){
+                            top=pkg
+                        }
                     }
                 }
                 top
             }
-            last=now-600L
+            last=(now-1000L).coerceAtLeast(start)
             if(foreground!=null && foreground in packages){
                 if(covered!=foreground)showCover(foreground)
                 val seconds=(end-now+999)/1000
                 clock?.let { if(it.tag!=seconds) { it.tag=seconds; it.text=clockText(seconds) } }
             } else hideCover()
-            delay(minOf(300L,(end-now).coerceAtLeast(1L)))
+            delay(minOf(250L,(end-now).coerceAtLeast(1L)))
         }
     }
 
@@ -400,7 +403,6 @@ class AppLockService:Service(){
             orientation=LinearLayout.VERTICAL
             gravity=Gravity.CENTER
             isClickable=true
-            isFocusable=true
             setOnTouchListener { _, _ -> true }
             setPadding((26*dp).toInt(),(48*dp).toInt(),(26*dp).toInt(),(48*dp).toInt())
             background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xff2d3043.toInt(),0xff101116.toInt()))
@@ -423,12 +425,18 @@ class AppLockService:Service(){
         line("Back to Focus Timer",16f,0xff181622.toInt()).apply{
             background=GradientDrawable().apply{setColor(0xffcec8ff.toInt());cornerRadius=26*dp}
             setPadding((24*dp).toInt(),(14*dp).toInt(),(24*dp).toInt(),(14*dp).toInt())
-            setOnClickListener{startActivity(timerIntent())}
+            setOnClickListener{
+                hideCover()
+                startActivity(timerIntent())
+            }
         }
         line("Go home",16f).apply{
             setPadding(0,(18*dp).toInt(),0,(18*dp).toInt())
-            setOnClickListener{startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+            setOnClickListener{
+                hideCover()
+                startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
         val flags=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
