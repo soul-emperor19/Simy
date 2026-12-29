@@ -42,7 +42,7 @@ fun AppEntry(m: Study) {
     var stage by remember { mutableIntStateOf(0) } // 0 = splash, 1 = name/guest, 2 = main app
 
     LaunchedEffect(Unit) {
-        delay(if(appPrefs.getBoolean("onboarded",false)) 180L else 900L)
+        delay(3000L)
         val done = appPrefs.getBoolean("onboarded", false)
         stage = if (done) 2 else 1
     }
@@ -79,7 +79,7 @@ private fun SplashScreen(m: Study) {
         enter.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
     }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(820, easing = FastOutSlowInEasing))
+        progress.animateTo(1f, tween(2900, easing = FastOutSlowInEasing))
     }
 
     Box(
