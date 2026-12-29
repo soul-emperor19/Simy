@@ -1,0 +1,58 @@
+plugins {
+ id 'com.android.application' version '8.11.1'
+ id 'org.jetbrains.kotlin.android' version '2.2.0'
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.2.0'
+ id 'com.google.gms.google-services' version '4.4.2' apply false
+}
+if (file('google-services.json').exists()) {
+ apply plugin: 'com.google.gms.google-services'
+}
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+ localPropsFile.withInputStream { localProps.load(it) }
+}
+def geminiKey = project.hasProperty("personal") ? "" : (localProps.getProperty('GEMINI_API_KEY') ?: '').replace('"', '\\"')
+android {
+ namespace 'app.simy.study'
+ compileSdk 36
+ defaultConfig {
+  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+  applicationId 'app.simy.study'
+  minSdk 26
+  targetSdk 36
+  versionCode = (System.getenv("SIMY_VERSION_CODE") ?: "6").toInteger()
+  versionName "1.${versionCode - 1}"
+  def adminAddress = System.getenv('SIMY_ADMIN_EMAIL') ?: localProps.getProperty('SIMY_ADMIN_EMAIL','')
+  buildConfigField "String", "ADMIN_EMAIL", groovy.json.JsonOutput.toJson(adminAddress)
+  buildConfigField "String", "GEMINI_API_KEY", "\"${geminiKey}\""
+ }
+ buildFeatures {
+  compose true
+  buildConfig true
+ }
+}
+dependencies {
+ compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+ androidTestImplementation 'androidx.test:runner:1.6.2'
+ implementation 'androidx.activity:activity-compose:1.10.1'
+ implementation 'androidx.compose.material3:material3:1.3.2'
+ implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1'
+ implementation 'androidx.compose.material:material-icons-extended:1.7.8'
+ implementation 'com.airbnb.android:lottie-compose:6.6.7'
+ implementation platform('com.google.firebase:firebase-bom:33.12.0')
+ implementation 'com.google.firebase:firebase-auth'
+ implementation 'com.google.firebase:firebase-messaging'
+
+ implementation 'com.google.firebase:firebase-firestore'
+ implementation 'com.google.android.gms:play-services-auth:21.3.0'
+ implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0'
+}
+android.compileOptions { sourceCompatibility JavaVersion.VERSION_21; targetCompatibility JavaVersion.VERSION_21 }
+
+android.buildTypes.release {
+ buildConfigField "String", "GEMINI_API_KEY", '""'
+ minifyEnabled true
+ shrinkResources true
+ proguardFiles android.getDefaultProguardFile('proguard-android-optimize.txt')
+}

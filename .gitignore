@@ -1,0 +1,16 @@
+build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*.log
+
+.rollback/
+
+*.keystore
+*.jks
+keystore.properties
+
+google-services.json
+functions/node_modules/
+.firebase/

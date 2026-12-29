@@ -1,0 +1,26 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="48dp"
+    android:baselineAligned="false" android:orientation="horizontal" android:gravity="center_vertical">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:id="@+id/title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification" android:textSize="12sp"/>
+        <Chronometer android:id="@+id/clock" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+            android:textSize="18sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/frozen" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:singleLine="true"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+            android:textSize="18sp" android:textStyle="bold"/>
+    </LinearLayout>
+    <TextView android:id="@+id/toggle" android:layout_width="76dp"
+        android:layout_height="match_parent" android:gravity="center"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        android:textSize="14sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/stop" android:layout_width="50dp"
+        android:layout_height="match_parent" android:gravity="center" android:text="@string/stop_timer"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        android:textSize="14sp" android:textStyle="bold"/>
+</LinearLayout>

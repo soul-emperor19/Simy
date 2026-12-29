@@ -1,0 +1,5 @@
+<resources>
+    <string name="timer_title">Focus Timer</string>
+    <string name="watch_title">Stopwatch</string>
+    <string name="stop_timer">Stop</string>
+</resources>

@@ -1,0 +1,78 @@
+name: Release Simy
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'gradle/**'
+      - '*.gradle'
+      - 'gradle.properties'
+      - 'gradlew'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: simy-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    if: github.repository == 'soul-emperor19/Simy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Choose next version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | .tag_name | select(test("^v1[.][0-9]+$")) | split(".")[1] | tonumber] | max // 4')
+          code=$((previous + 2))
+          echo "SIMY_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "TAG=v1.$((code - 1))" >> "$GITHUB_ENV"
+      - name: Compile optimized APK
+        env:
+          FIREBASE_CONFIG: ${{ secrets.SIMY_FIREBASE }}
+          SIMY_ADMIN_EMAIL: ${{ secrets.SIMY_ADMIN_EMAIL }}
+        run: |
+          set -euo pipefail
+          test -n "$SIMY_ADMIN_EMAIL"
+          printf '%s' "$FIREBASE_CONFIG" | base64 --decode > google-services.json
+          unset FIREBASE_CONFIG
+          test -s google-services.json
+          bash gradlew --no-daemon --max-workers=2 -Ppersonal assembleRelease
+      - name: Sign and verify APK
+        env:
+          SIGNING_KEY: ${{ secrets.SIMY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/simy-signing.keystore"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$SIGNING_KEY" | base64 --decode > "$key"
+          unset SIGNING_KEY
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out Simy.apk build/outputs/apk/release/Simy-release-unsigned.apk
+          "$tools/apksigner" verify --print-certs Simy.apk > "$RUNNER_TEMP/certificate.txt"
+          grep -qi 'c43dd7d817aed63cf38e24d3c22b2c7849edffa5973335058e9a7f82225da988' "$RUNNER_TEMP/certificate.txt"
+          "$tools/aapt" dump badging Simy.apk > "$RUNNER_TEMP/manifest.txt"
+          grep -F "package: name='app.simy.study' versionCode='$SIMY_VERSION_CODE'" "$RUNNER_TEMP/manifest.txt"
+          sha256sum Simy.apk > Simy.apk.sha256
+      - name: Publish signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          test "$head" = "$GITHUB_SHA" || { echo "Superseded by a newer commit"; exit 0; }
+          gh release create "$TAG" Simy.apk Simy.apk.sha256 --target "$GITHUB_SHA" --title "Simy $TAG" --notes "Android 8 or newer. Download Simy.apk and open it to install or update. Build $SIMY_VERSION_CODE." --latest
