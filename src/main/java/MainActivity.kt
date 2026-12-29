@@ -531,12 +531,12 @@ internal const val DAILY_GOAL = 360
     val time=m.studied
     val progress=((time+m.todaySeconds/60f)/m.goalMinutes).coerceAtMost(1f)
     val arc by animateFloatAsState(progress,tween(750),label="Daily progress")
-    Row(Modifier.fillMaxWidth().heightIn(min=192.dp).liquid{m.page=3}.glass().background(Brush.horizontalGradient(
+    Row(Modifier.fillMaxWidth().heightIn(min=216.dp).liquid{m.page=3}.glass().background(Brush.horizontalGradient(
         listOf(hue.copy(.095f),Color.Transparent,hue.copy(.035f))))
-        .padding(horizontal=10.dp,vertical=24.dp),
+        .padding(horizontal=10.dp,vertical=28.dp),
         verticalAlignment=Alignment.CenterVertically){
         BoxWithConstraints(Modifier.weight(1f).padding(horizontal=10.dp),contentAlignment=Alignment.Center){
-            val ringSize=maxWidth.coerceIn(96.dp,140.dp)
+            val ringSize=maxWidth.coerceIn(104.dp,148.dp)
             val pctSize=(ringSize.value*.215f).toInt().coerceIn(20,28)
             val subSize=(ringSize.value*.09f).toInt().coerceIn(10,12)
             Box(Modifier.size(ringSize),contentAlignment=Alignment.Center){
@@ -554,7 +554,7 @@ internal const val DAILY_GOAL = 360
                 }
             }
         }
-        VerticalDivider(Modifier.height(108.dp),color=Color(0x21ffffff))
+        VerticalDivider(Modifier.height(126.dp),color=Color(0x21ffffff))
         Column(Modifier.weight(1.05f).padding(horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(24.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Box(Modifier.size(30.dp),contentAlignment=Alignment.Center){
