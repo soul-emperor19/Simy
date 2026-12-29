@@ -308,7 +308,10 @@ val palettes=listOf(
         HistoryButton()
         HorizontalDivider()
         Row(verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.weight(1f)){Label("Simy "+BuildConfig.VERSION_NAME,15,true)}
+            Column(Modifier.weight(1f)){
+                Label("Simy "+BuildConfig.VERSION_NAME,15,true)
+                Label("Build "+BuildConfig.VERSION_CODE,12,c=soft)
+            }
             TextButton({updates.check()}){Text(updates.label)}
         }
     }
