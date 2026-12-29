@@ -339,13 +339,18 @@ class AppLockService:Service(){
         return START_STICKY
     }
 
+    private var activeLockedPkg:String?=null
+    private val activeLockedInstances=mutableSetOf<String>()
+
     private suspend fun monitorApps(){
         val usage=getSystemService(UsageStatsManager::class.java)
         val power=getSystemService(android.os.PowerManager::class.java)
         val keyguard=getSystemService(android.app.KeyguardManager::class.java)
         val prefs=getSharedPreferences(LOCK_PREFS,0)
         val excluded=essentials(this)
-        var foreground:String?=null
+        val launchers=packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),0
+        ).map{it.activityInfo.packageName}.toSet()
         var last=System.currentTimeMillis()-10000
         var checked=0L
         while(kotlinx.coroutines.currentCoroutineContext().isActive){
@@ -360,29 +365,52 @@ class AppLockService:Service(){
             activeUntil=end
             if(!power.isInteractive || keyguard.isKeyguardLocked){
                 hideCover()
-                foreground=null
+                activeLockedPkg=null
+                activeLockedInstances.clear()
                 delay(500)
                 continue
             }
             val start=last
-            foreground=withContext(Dispatchers.IO){
-                var top=foreground
+            var newestTs=last
+            val nextLocked=withContext(Dispatchers.IO){
                 val events=usage.queryEvents(start,now+1)
                 val event=UsageEvents.Event()
                 while(events!=null && events.hasNextEvent()){
                     events.getNextEvent(event)
-                    if(event.eventType==UsageEvents.Event.ACTIVITY_RESUMED){
-                        val pkg=event.packageName
-                        if(!pkg.isNullOrBlank() && pkg!="com.android.systemui"){
-                            top=pkg
+                    if(event.timeStamp>newestTs) newestTs=event.timeStamp
+                    val pkg=event.packageName ?: continue
+                    if(pkg=="com.android.systemui") continue
+                    val instanceKey="$pkg/${event.className ?: ""}"
+                    when(event.eventType){
+                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            if(pkg in packages){
+                                activeLockedInstances.add(instanceKey)
+                                activeLockedPkg=pkg
+                            } else if(pkg !in launchers){
+                                // Real non-launcher app resumed -> user left locked app.
+                                activeLockedInstances.clear()
+                                activeLockedPkg=null
+                            }
+                            // Ignore bare launcher ACTIVITY_RESUMED: Motorola QuickstepLauncher
+                            // emits RESUMED->PAUSED on bottom gesture pill tap while the locked
+                            // app stays visible and un-paused underneath.
+                        }
+                        UsageEvents.Event.ACTIVITY_PAUSED,
+                        UsageEvents.Event.ACTIVITY_STOPPED -> {
+                            if(pkg in packages){
+                                activeLockedInstances.remove(instanceKey)
+                            }
                         }
                     }
                 }
-                top
+                if(activeLockedInstances.isEmpty()) null
+                else activeLockedPkg?.takeIf { p -> activeLockedInstances.any { it.startsWith("$p/") } }
+                    ?: activeLockedInstances.first().substringBefore('/')
             }
-            last=(now-1000L).coerceAtLeast(start)
-            if(foreground!=null && foreground in packages){
-                if(covered!=foreground)showCover(foreground)
+            last=(newestTs+1L).coerceAtLeast(start)
+            activeLockedPkg=nextLocked
+            if(nextLocked!=null && nextLocked in packages){
+                if(covered!=nextLocked)showCover(nextLocked)
                 val seconds=(end-now+999)/1000
                 clock?.let { if(it.tag!=seconds) { it.tag=seconds; it.text=clockText(seconds) } }
             } else hideCover()
@@ -426,6 +454,8 @@ class AppLockService:Service(){
             background=GradientDrawable().apply{setColor(0xffcec8ff.toInt());cornerRadius=26*dp}
             setPadding((24*dp).toInt(),(14*dp).toInt(),(24*dp).toInt(),(14*dp).toInt())
             setOnClickListener{
+                activeLockedPkg=null
+                activeLockedInstances.clear()
                 hideCover()
                 startActivity(timerIntent())
             }
@@ -433,6 +463,8 @@ class AppLockService:Service(){
         line("Go home",16f).apply{
             setPadding(0,(18*dp).toInt(),0,(18*dp).toInt())
             setOnClickListener{
+                activeLockedPkg=null
+                activeLockedInstances.clear()
                 hideCover()
                 startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
