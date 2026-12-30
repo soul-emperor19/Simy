@@ -23,7 +23,7 @@ class FocusAlarm:BroadcastReceiver(){
         if(deadline==0L || prefs.getLong("end",0)!=deadline)return
         if(LocalAccounts(context).current==intent.getStringExtra("account")){
             TimerCards.finish(context)
-            stopAppLock(context)
+            unlockAppLock(context)
         }
         val pending=goAsync()
         sound(context,prefs,deadline)
@@ -91,25 +91,12 @@ fun Study.bookTime(force:Boolean=false){
     val zone=ZoneId.systemDefault()
     val todayKey="day:$today"
 
-    // Live Focus Timer elapsed tracking (avoid double-counting when Stopwatch is also running)
-    val segStart=if(end>0) prefs.getLong("segmentStart",end-minutes*60000L) else 0L
-    val focusCursor=if(end>0) maxOf(prefs.getLong("focusBooked",segStart),segStart) else 0L
-    val focusNow=if(end>0) minOf(now,end) else 0L
-    val focusDelta=if(end>0 && !watch.running) (focusNow-focusCursor).coerceAtLeast(0L) else 0L
-
-    val totalDelta=watchDelta+focusDelta
-    if(complete || watchDelta>=60000L || focusDelta>=60000L || (force && totalDelta>0)){
+    // Only Stopwatch counts toward Daily Goals, Study Time, and Streak.
+    if(complete || watchDelta>=60000L || (force && watchDelta>0)){
         val changes=prefs.edit().putLong("watchBooked",elapsed)
-        if(end>0) changes.putLong("focusBooked",focusNow)
-        var overlap=prefs.getLong("overlap",0L)
-        if(end>0 && watchDelta>0){
-            val wStart=now-watchDelta
-            val common=minOf(now,end)-maxOf(wStart,segStart)
-            overlap+=common.coerceAtLeast(0L)
-        }
         val byDate=mutableMapOf<LocalDate,Long>()
-        if(totalDelta>0){
-            val start=now-totalDelta
+        if(watchDelta>0){
+            val start=now-watchDelta
             var from=start
             while(from<now){
                 val date=Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
@@ -122,19 +109,14 @@ fun Study.bookTime(force:Boolean=false){
             FocusAlarm.sound(getApplication(),prefs,end)
             end=0
             left=0
-            overlap=0
-            changes.putLong("end",0).putInt("left",0).putLong("focusBooked",0)
+            unlockAppLock(getApplication())
+            changes.putLong("end",0).putInt("left",0).putBoolean("focusPaused",false)
         }
         byDate.forEach{(day,amount)->changes.addTime(prefs,"day:$day",amount)}
-        if(totalDelta>0) changes.addTime(prefs,"total",totalDelta)
-        changes.putLong("overlap",overlap).apply()
+        if(watchDelta>0) changes.addTime(prefs,"total",watchDelta)
+        changes.apply()
     }
-    val watchPending=(elapsed-prefs.getLong("watchBooked",0)).coerceAtLeast(0)
-    val focusPending=if(end>0 && !watch.running){
-        val fCur=maxOf(prefs.getLong("focusBooked",segStart),segStart)
-        (minOf(now,end)-fCur).coerceAtLeast(0)
-    } else 0L
-    val pending=watchPending+focusPending
+    val pending=(elapsed-prefs.getLong("watchBooked",0)).coerceAtLeast(0)
     val midnight=today.atStartOfDay(zone).toInstant().toEpochMilli()
     val daily=prefs.getLong("remainder:$todayKey",0)+minOf(pending,(now-midnight).coerceAtLeast(0))
     val lifetime=prefs.getLong("remainder:total",0)+pending
@@ -145,32 +127,25 @@ fun Study.bookTime(force:Boolean=false){
 }
 
 fun Study.toggleFocus(){
-    // Strict focus mode: once started, cannot be paused until session ends.
-    if(end!=0L) return
     bookTime(true)
     FocusAlarm.silence()
+    if(end!=0L){
+        left=((end-System.currentTimeMillis()+999)/1000).coerceAtLeast(0).toInt()
+        end=0
+        persist(paused=left>0)
+        return
+    }
     if(left==0)left=minutes*60
-    val now=System.currentTimeMillis()
-    prefs.edit().putLong("segmentStart",now).putLong("focusBooked",now).apply()
-    end=now+left*1000L
+    end=System.currentTimeMillis()+left*1000L
     persist(paused=false)
 }
 
 fun Study.resetFocus(duration:Int=minutes){
-    val wasRunning=end!=0L
     bookTime(true)
     FocusAlarm.silence()
     minutes=if(duration in listOf(30,60,90,120,180))duration else 30
     left=minutes*60
-    val now=System.currentTimeMillis()
-    if(wasRunning){
-        // If already running, reset restarts the countdown while keeping it running (never stops).
-        prefs.edit().putLong("overlap",0).putLong("segmentStart",now).putLong("focusBooked",now).apply()
-        end=now+left*1000L
-    } else {
-        end=0
-        prefs.edit().putLong("overlap",0).putLong("focusBooked",0).apply()
-    }
+    end=0
     persist(paused=false)
 }
 

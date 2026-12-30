@@ -112,7 +112,12 @@ class Study(app:Application): AndroidViewModel(app) {
             .putLong("end",end).putBoolean("focusPaused",paused).apply()
         FocusAlarm.schedule(getApplication(),email,end)
         TimerCards.sync(this)
-        if(end>System.currentTimeMillis()) startAppLock(getApplication(),end) else stopAppLock(getApplication())
+        when{
+            end>System.currentTimeMillis() -> startAppLock(getApplication(),end)
+            left==0 -> unlockAppLock(getApplication())
+            isAppLockSessionHeld(getApplication()) -> lockAppLockPaused(getApplication(),left)
+            else -> stopAppLock(getApplication())
+        }
     }
     var today by mutableStateOf(LocalDate.now())
     var studied by mutableIntStateOf(prefs.getInt("day:$today",0))
@@ -135,7 +140,7 @@ class Study(app:Application): AndroidViewModel(app) {
         bookTime()
         if(wasRunning && end==0L){
             TimerCards.sync(this,finished=true)
-            stopAppLock(getApplication())
+            unlockAppLock(getApplication())
             FirebaseSync.pushAsync(this)
         }
         if(end!=0L)left=((end-System.currentTimeMillis()+999)/1000).coerceAtLeast(0).toInt()
@@ -162,6 +167,7 @@ class MainActivity: ComponentActivity(){
         model.tick()
         FirebaseSync.pullAsync(model)
         startAppLock(this,model.end)
+        if(model.end==0L && isAppLockSessionHeld(this)) lockAppLockPaused(this,model.left)
         TimerCards.sync(model)
     }
     override fun onCreate(savedInstanceState:Bundle?){
@@ -409,11 +415,11 @@ internal val GAP = 14.dp
                             2 -> {
                                 watch()
                                 Column(
-                                    Modifier.weight(1f).fillMaxWidth().glass().padding(horizontal=16.dp,vertical=16.dp),
-                                    verticalArrangement=Arrangement.SpaceBetween,
+                                    Modifier.weight(1f).fillMaxWidth().glass().padding(horizontal=16.dp,vertical=14.dp),
+                                    verticalArrangement=Arrangement.spacedBy(10.dp),
                                     horizontalAlignment=Alignment.CenterHorizontally
                                 ){
-                                    FocusPanel(m)
+                                    FocusPanel(m,constrainHeight=true)
                                 }
                             }
                             3 -> ProgressAnalytics(m)
@@ -502,7 +508,7 @@ internal val GAP = 14.dp
     }
 }
 
-@Composable fun FocusPanel(m:Study){
+@Composable fun ColumnScope.FocusPanel(m:Study,constrainHeight:Boolean=false){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Icon(Icons.Rounded.Schedule,null,tint=lavender)
                 Spacer(Modifier.width(9.dp))
@@ -510,10 +516,17 @@ internal val GAP = 14.dp
                 IconButton({m.focusFull=true}){Icon(Icons.Rounded.Fullscreen,"Full screen focus timer",tint=lavender)}
             }
             FocusPresets(m)
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp),contentAlignment=Alignment.Center){
-                val ringSize=(maxWidth*.72f).coerceIn(168.dp,240.dp)
+            BoxWithConstraints(
+                Modifier.fillMaxWidth()
+                    .then(if(constrainHeight) Modifier.weight(1f) else Modifier)
+                    .padding(horizontal=8.dp,vertical=4.dp),
+                contentAlignment=Alignment.Center
+            ){
+                val byWidth=maxWidth*.62f
+                val byHeight=if(constraints.hasBoundedHeight && maxHeight!=Dp.Infinity) maxHeight-8.dp else 198.dp
+                val ringSize=minOf(byWidth,byHeight).coerceIn(112.dp,198.dp)
                 val fraction by animateFloatAsState(m.left/(60f*m.minutes),tween(460),label="Countdown")
-                val stroke=(ringSize*.026f).coerceIn(4.5.dp,6.5.dp)
+                val stroke=(ringSize*.028f).coerceIn(4.dp,6.dp)
                 Box(Modifier.size(ringSize),contentAlignment=Alignment.Center){
                     CircularProgressIndicator(progress={fraction},modifier=Modifier.fillMaxSize(),strokeWidth=stroke,color=lavender,trackColor=Color.White.copy(.1f))
                     if(m.end!=0L)Box(Modifier.fillMaxSize()){Beam()}

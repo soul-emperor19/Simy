@@ -310,7 +310,6 @@ val palettes=listOf(
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
                 Label("Simy "+BuildConfig.VERSION_NAME,15,true)
-                Label("Build "+BuildConfig.VERSION_CODE,12,c=soft)
             }
             TextButton({updates.check()}){Text(updates.label)}
         }

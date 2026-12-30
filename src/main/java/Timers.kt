@@ -201,7 +201,7 @@ internal fun clockText(t:Long,alwaysHours:Boolean=true):String =
 
 @Composable fun CountdownText(t:Int,ringSize:Dp=220.dp){
     val text=clockText(t.toLong(),false)
-    val size=(ringSize.value*(if(t>=3600).165f else .21f)).coerceIn(28f,48f).sp
+    val size=(ringSize.value*(if(t>=3600).165f else .21f)).coerceIn(20f,42f).sp
     Row(verticalAlignment=Alignment.CenterVertically){
         text.forEachIndexed { idx, ch ->
             if(ch==':'){
@@ -234,22 +234,10 @@ internal fun clockText(t:Long,alwaysHours:Boolean=true):String =
 
 @Composable fun FocusActions(m:Study){
     val running=m.end!=0L
+    val paused=!running && m.left in 1 until m.minutes*60
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp,Alignment.CenterHorizontally),
         verticalAlignment=Alignment.CenterVertically){
-        if(running){
-            Row(
-                Modifier.background(lavender.copy(alpha=.16f),CircleShape)
-                    .border(1.dp,lavender.copy(alpha=.35f),CircleShape)
-                    .padding(horizontal=18.dp,vertical=10.dp),
-                verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(6.dp)
-            ){
-                Icon(Icons.Rounded.Lock,null,Modifier.size(16.dp),tint=lavender)
-                Label("Focus locked",14,true,lavender)
-            }
-        } else {
-            Action({m.toggleFocus()}){Text("Start")}
-        }
+        Action({m.toggleFocus()}){Text(if(running)"Pause" else if(paused)"Resume" else "Start")}
         Action(plain=true,onClick={m.resetFocus()}){Text("Reset")}
     }
 }

@@ -70,6 +70,8 @@ private const val LOCK_PREFS = "applock_prefs"
 private const val KEY_LOCK_ENABLED = "lock_enabled"
 private const val KEY_LOCK_APPS = "lock_apps"
 private const val KEY_LOCK_END = "lock_end"
+private const val KEY_LOCK_SESSION_ACTIVE = "lock_session_active"
+private const val KEY_LOCK_REMAINING_SEC = "lock_remaining_sec"
 private const val LOCK_CHANNEL = "simy_app_lock"
 
 fun isAppLockEnabled(ctx: Context): Boolean =
@@ -103,6 +105,10 @@ fun hasOverlayPermission(ctx: Context): Boolean =
 
 private var activeUntil by mutableLongStateOf(0)
 private var startFailed by mutableStateOf(false)
+private var appLockHeld by mutableStateOf(false)
+
+fun isAppLockSessionHeld(ctx: Context): Boolean =
+    ctx.getSharedPreferences(LOCK_PREFS, 0).getBoolean(KEY_LOCK_SESSION_ACTIVE, false)
 
 private fun essentials(c:Context):Set<String>{
     val homes=c.packageManager.queryIntentActivities(
@@ -115,23 +121,73 @@ private fun essentials(c:Context):Set<String>{
 }
 
 fun startAppLock(ctx:Context,endTimeMs:Long){
-    if(endTimeMs<=System.currentTimeMillis() || !isAppLockEnabled(ctx) ||
-        getLockedPackages(ctx).isEmpty() || !hasUsageAccess(ctx) || !hasOverlayPermission(ctx)){
+    if(!isAppLockEnabled(ctx) || getLockedPackages(ctx).isEmpty() ||
+        !hasUsageAccess(ctx) || !hasOverlayPermission(ctx)){
         stopAppLock(ctx)
         return
     }
-    ctx.getSharedPreferences(LOCK_PREFS,0).edit().putLong(KEY_LOCK_END,endTimeMs).apply()
+    val prefs=ctx.getSharedPreferences(LOCK_PREFS,0)
+    if(endTimeMs<=System.currentTimeMillis()){
+        if(prefs.getBoolean(KEY_LOCK_SESSION_ACTIVE,false)){
+            appLockHeld=true
+            if(activeUntil==0L){
+                startFailed=runCatching{ctx.startForegroundService(Intent(ctx,AppLockService::class.java))}.isFailure
+            }
+        } else {
+            stopAppLock(ctx)
+        }
+        return
+    }
+    prefs.edit()
+        .putLong(KEY_LOCK_END,endTimeMs)
+        .putBoolean(KEY_LOCK_SESSION_ACTIVE,true)
+        .putInt(KEY_LOCK_REMAINING_SEC,0)
+        .apply()
+    appLockHeld=true
     if(activeUntil==endTimeMs)return
     startFailed=runCatching{ctx.startForegroundService(Intent(ctx,AppLockService::class.java))}.isFailure
 }
 
+fun lockAppLockPaused(ctx:Context,remainingSec:Int){
+    val prefs=ctx.getSharedPreferences(LOCK_PREFS,0)
+    if(!prefs.getBoolean(KEY_LOCK_SESSION_ACTIVE,false))return
+    if(!isAppLockEnabled(ctx) || getLockedPackages(ctx).isEmpty() ||
+        !hasUsageAccess(ctx) || !hasOverlayPermission(ctx))return
+    prefs.edit()
+        .putLong(KEY_LOCK_END,0L)
+        .putInt(KEY_LOCK_REMAINING_SEC,remainingSec.coerceAtLeast(0))
+        .apply()
+    appLockHeld=true
+    activeUntil=-1L
+    startFailed=runCatching{ctx.startForegroundService(Intent(ctx,AppLockService::class.java))}.isFailure
+}
+
+fun unlockAppLock(ctx:Context){
+    val prefs=ctx.getSharedPreferences(LOCK_PREFS,0)
+    prefs.edit()
+        .putLong(KEY_LOCK_END,0L)
+        .putBoolean(KEY_LOCK_SESSION_ACTIVE,false)
+        .putInt(KEY_LOCK_REMAINING_SEC,0)
+        .apply()
+    ctx.stopService(Intent(ctx,AppLockService::class.java))
+    activeUntil=0L
+    appLockHeld=false
+    startFailed=false
+}
+
 fun stopAppLock(ctx:Context){
+    // Never unlock while a Focus Timer session is still active/incomplete.
+    if(isAppLockSessionHeld(ctx)){
+        appLockHeld=true
+        return
+    }
     val prefs=ctx.getSharedPreferences(LOCK_PREFS,0)
     if(prefs.getLong(KEY_LOCK_END,0)!=0L || activeUntil!=0L){
-        prefs.edit().putLong(KEY_LOCK_END,0L).apply()
+        prefs.edit().putLong(KEY_LOCK_END,0L).putInt(KEY_LOCK_REMAINING_SEC,0).apply()
         ctx.stopService(Intent(ctx,AppLockService::class.java))
     }
     activeUntil=0L
+    appLockHeld=false
     startFailed=false
 }
 
@@ -186,13 +242,24 @@ private fun choices(ctx:Context):List<Choice>{
         onDispose{lifecycle.removeObserver(observer)}
     }
     LaunchedEffect(enabled,selected,usage,overlay,m.end){
-        if(enabled && selected.isNotEmpty() && usage && overlay && m.end>0)startAppLock(ctx,m.end)
-        else stopAppLock(ctx)
+        appLockHeld=isAppLockSessionHeld(ctx)
+        if(enabled && selected.isNotEmpty() && usage && overlay){
+            if(m.end>0) startAppLock(ctx,m.end)
+            else if(isAppLockSessionHeld(ctx)) lockAppLockPaused(ctx,m.left)
+        } else if(!isAppLockSessionHeld(ctx)){
+            stopAppLock(ctx)
+        }
+    }
+    val sessionLocked=appLockHeld || isAppLockSessionHeld(ctx)
+    LaunchedEffect(sessionLocked){
+        // Keep picker usable so users can add new apps, while preventing removals.
     }
     val status=when{
         !enabled -> "Off · Block distractions during focus"
         selected.isEmpty() -> "Choose apps to block"
         !usage || !overlay -> "Permission needed"
+        sessionLocked && m.end==0L -> "Locked · Add more apps · Resume to unlock"
+        sessionLocked -> "Locked · You can add apps, not remove them"
         m.end==0L -> "Ready for your next focus session"
         startFailed -> "Couldn’t start · Try again"
         activeUntil==m.end -> "Active · Unlocks when focus ends"
@@ -213,7 +280,11 @@ private fun choices(ctx:Context):List<Choice>{
                 Label("App Lock",17,true)
                 Label(status,12,c=soft)
             }
-            Switch(enabled,{enabled=it;setAppLockEnabled(ctx,it);if(!it)choosing=false})
+            Switch(
+                checked=enabled,
+                onCheckedChange={enabled=it;setAppLockEnabled(ctx,it);if(!it)choosing=false},
+                enabled=!sessionLocked
+            )
         }
         if(enabled){
             HorizontalDivider(color=Color.White.copy(.1f))
@@ -221,8 +292,10 @@ private fun choices(ctx:Context):List<Choice>{
                 Modifier.fillMaxWidth().liquid{choosing=!choosing}.heightIn(min=44.dp),
                 verticalAlignment=Alignment.CenterVertically
             ){
-                Box(Modifier.weight(1f)){Label("Choose apps",15,true)}
-                Label("${if(choosing)draft.size else selected.size} selected",13,c=lavender)
+                Box(Modifier.weight(1f)){
+                    Label(if(sessionLocked)"Add apps to lock" else "Choose apps",15,true)
+                }
+                Label("${if(choosing)draft.size else selected.size} locked",13,c=lavender)
                 Icon(
                     Icons.Rounded.ChevronRight,
                     null,
@@ -239,7 +312,13 @@ private fun choices(ctx:Context):List<Choice>{
                     Modifier.fillMaxWidth().padding(top=4.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp)
                 ){
-                    Label("Only these apps are covered while Focus Timer runs. Phone and Settings stay available.",12,c=soft)
+                    Label(
+                        if(sessionLocked)
+                            "You can lock more apps now. Already locked apps cannot be removed until Focus Timer reaches 00:00."
+                        else
+                            "Only these apps are covered while Focus Timer runs. Phone and Settings stay available.",
+                        12,c=soft
+                    )
                     OutlinedTextField(
                         query,
                         {query=it},
@@ -264,10 +343,13 @@ private fun choices(ctx:Context):List<Choice>{
                             }
                         }
                         items(visible,key={it.pkg}){app->
-                            val checked=app.pkg in draft
+                            val pinned=sessionLocked && app.pkg in selected
+                            val checked=pinned || app.pkg in draft
                             Row(
                                 Modifier.fillMaxWidth()
-                                    .clickable{draft=if(checked)draft-app.pkg else draft+app.pkg}
+                                    .clickable(enabled=!pinned){
+                                        draft=if(checked) draft-app.pkg else draft+app.pkg
+                                    }
                                     .heightIn(min=52.dp)
                                     .padding(horizontal=2.dp),
                                 verticalAlignment=Alignment.CenterVertically,
@@ -277,19 +359,38 @@ private fun choices(ctx:Context):List<Choice>{
                                     factory={android.widget.ImageView(it).apply{setImageDrawable(app.info.loadIcon(it.packageManager))}},
                                     modifier=Modifier.size(32.dp)
                                 )
-                                Text(app.label,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                Checkbox(checked,null)
+                                Column(Modifier.weight(1f)){
+                                    Text(app.label,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    if(pinned) Label("Locked until 00:00",11,c=lavender)
+                                }
+                                if(pinned){
+                                    Icon(Icons.Rounded.Lock,"Locked",Modifier.size(18.dp),tint=lavender)
+                                    Spacer(Modifier.width(4.dp))
+                                } else {
+                                    Checkbox(checked,null)
+                                }
                             }
                         }
                     }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         OutlinedButton({choosing=false},Modifier.weight(1f)){ Text("Cancel") }
                         Button({
-                            selected=draft.intersect(apps.orEmpty().map{it.pkg}.toSet())
+                            val valid=apps.orEmpty().map{it.pkg}.toSet()
+                            selected=if(sessionLocked){
+                                // Add-only while locked: previously locked apps can never be removed.
+                                selected + draft.intersect(valid)
+                            } else {
+                                draft.intersect(valid)
+                            }
                             setLockedPackages(ctx,selected)
+                            if(sessionLocked){
+                                if(m.end>0L) startAppLock(ctx,m.end)
+                                else lockAppLockPaused(ctx,m.left)
+                            }
                             choosing=false
                         },Modifier.weight(1.6f),enabled=apps!=null){
-                            Text("Save · ${draft.size} selected")
+                            val finalCount=if(sessionLocked) (selected+draft).size else draft.size
+                            Text(if(sessionLocked)"Lock · $finalCount apps" else "Save · $finalCount selected")
                         }
                     }
                 }
@@ -355,14 +456,22 @@ class AppLockService:Service(){
         var checked=0L
         while(kotlinx.coroutines.currentCoroutineContext().isActive){
             val now=System.currentTimeMillis()
-            val end=prefs.getLong(KEY_LOCK_END,0)
+            val end=prefs.getLong(KEY_LOCK_END,0L)
+            val held=prefs.getBoolean(KEY_LOCK_SESSION_ACTIVE,false)
+            val remainingSec=prefs.getInt(KEY_LOCK_REMAINING_SEC,0)
             val packages=getLockedPackages(this)-excluded
-            if(end<=now || !isAppLockEnabled(this) || packages.isEmpty())return
+            if(held && end>0L && now>=end){
+                // Focus Timer genuinely reached zero -> unlock!
+                unlockAppLock(this)
+                return
+            }
+            if((!held && end<=now) || !isAppLockEnabled(this) || packages.isEmpty())return
             if(now-checked>=2000){
                 if(!hasUsageAccess(this) || !hasOverlayPermission(this))return
                 checked=now
             }
-            activeUntil=end
+            appLockHeld=held
+            activeUntil=if(end>now) end else -1L
             if(!power.isInteractive || keyguard.isKeyguardLocked){
                 hideCover()
                 activeLockedPkg=null
@@ -411,10 +520,15 @@ class AppLockService:Service(){
             activeLockedPkg=nextLocked
             if(nextLocked!=null && nextLocked in packages){
                 if(covered!=nextLocked)showCover(nextLocked)
-                val seconds=(end-now+999)/1000
-                clock?.let { if(it.tag!=seconds) { it.tag=seconds; it.text=clockText(seconds) } }
+                if(end>now){
+                    val seconds=(end-now+999)/1000
+                    clock?.let { if(it.tag!=seconds) { it.tag=seconds; it.text=clockText(seconds) } }
+                } else {
+                    val label=if(remainingSec>0) "${clockText(remainingSec.toLong())} · Paused" else "Focus paused"
+                    clock?.let { if(it.tag!=label) { it.tag=label; it.text=label } }
+                }
             } else hideCover()
-            delay(minOf(250L,(end-now).coerceAtLeast(1L)))
+            delay(if(end>now) minOf(250L,(end-now).coerceAtLeast(1L)) else 250L)
         }
     }
 

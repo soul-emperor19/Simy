@@ -89,12 +89,13 @@ private data class NewsEntry(val id:String,val at:Long,val title:String,val body
                         }
                         Label(entry.body,14,c=soft)
                         if(entry.code!=null){
+                            val versionLabel="v1.${(entry.code-1).coerceAtLeast(0)}"
                             if(entry.code>BuildConfig.VERSION_CODE && entry.url!=null && allowedLink(entry.url)){
                                 TextButton({runCatching {ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(entry.url)))}
                                     .onFailure{android.widget.Toast.makeText(ctx,"No browser available",0).show()}}){
-                                    Text("Download build "+entry.code)
+                                    Text("Download "+versionLabel)
                                 }
-                            }else Label("Build "+entry.code,12,c=lavender)
+                            }else Label(versionLabel,12,c=lavender)
                         }
                     }
                 }
