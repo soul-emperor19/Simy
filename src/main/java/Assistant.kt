@@ -149,6 +149,7 @@ private suspend fun askSimyBuddy(ctx: Context, question: String, imageUri: Uri?,
             val models = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
             var text = ""
             var lastErr = ""
+            var hitLimit = false
             for (model in models) {
                 val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$GEMINI_API_KEY")
                     .openConnection() as HttpURLConnection).apply {
@@ -160,11 +161,21 @@ private suspend fun askSimyBuddy(ctx: Context, question: String, imageUri: Uri?,
                 }
                 try {
                     conn.outputStream.use { it.write(bodyBytes) }
-                    if (conn.responseCode in 200..299) {
+                    val code = conn.responseCode
+                    if (code in 200..299) {
                         text = conn.inputStream.bufferedReader().use { it.readText() }
                         break
                     } else {
-                        lastErr = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP ${conn.responseCode}"
+                        val errBody = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                        lastErr = errBody
+                        if (code == 429 ||
+                            errBody.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+                            errBody.contains("quota", ignoreCase = true) ||
+                            errBody.contains("rate limit", ignoreCase = true) ||
+                            errBody.contains("limit exceeded", ignoreCase = true)
+                        ) {
+                            hitLimit = true
+                        }
                     }
                 } catch (e: Exception) {
                     lastErr = e.localizedMessage ?: "Network error"
@@ -172,7 +183,9 @@ private suspend fun askSimyBuddy(ctx: Context, question: String, imageUri: Uri?,
                     conn.disconnect()
                 }
             }
-            if (text.isBlank()) return@runCatching "API error: $lastErr"
+            if (text.isBlank()) {
+                return@runCatching if (hitLimit) "You are out of your limit" else "API error: $lastErr"
+            }
             val root = JSONObject(text)
             val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
             if (blockReason.isNotBlank() && blockReason != "BLOCK_REASON_UNSPECIFIED") {
