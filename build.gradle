@@ -12,7 +12,7 @@ def localPropsFile = rootProject.file('local.properties')
 if (localPropsFile.exists()) {
  localPropsFile.withInputStream { localProps.load(it) }
 }
-def geminiKey = project.hasProperty("personal") ? "" : (localProps.getProperty('GEMINI_API_KEY') ?: '').replace('"', '\\"')
+def geminiKey = project.hasProperty("personal") ? "" : (System.getenv('GEMINI_API_KEY') ?: localProps.getProperty('GEMINI_API_KEY') ?: '')
 android {
  namespace 'app.simy.study'
  compileSdk 36
@@ -25,7 +25,7 @@ android {
   versionName "1.${versionCode - 1}"
   def adminAddress = System.getenv('SIMY_ADMIN_EMAIL') ?: localProps.getProperty('SIMY_ADMIN_EMAIL','')
   buildConfigField "String", "ADMIN_EMAIL", groovy.json.JsonOutput.toJson(adminAddress)
-  buildConfigField "String", "GEMINI_API_KEY", "\"${geminiKey}\""
+  buildConfigField "String", "GEMINI_API_KEY", groovy.json.JsonOutput.toJson(geminiKey)
  }
  buildFeatures {
   compose true
@@ -51,7 +51,6 @@ dependencies {
 android.compileOptions { sourceCompatibility JavaVersion.VERSION_21; targetCompatibility JavaVersion.VERSION_21 }
 
 android.buildTypes.release {
- buildConfigField "String", "GEMINI_API_KEY", '""'
  minifyEnabled true
  shrinkResources true
  proguardFiles android.getDefaultProguardFile('proguard-android-optimize.txt')

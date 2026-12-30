@@ -44,13 +44,14 @@ jobs:
         env:
           FIREBASE_CONFIG: ${{ secrets.SIMY_FIREBASE }}
           SIMY_ADMIN_EMAIL: ${{ secrets.SIMY_ADMIN_EMAIL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
           test -n "$SIMY_ADMIN_EMAIL"
           printf '%s' "$FIREBASE_CONFIG" | base64 --decode > google-services.json
           unset FIREBASE_CONFIG
           test -s google-services.json
-          bash gradlew --no-daemon --max-workers=2 -Ppersonal assembleRelease
+          bash gradlew --no-daemon --max-workers=2 assembleRelease
       - name: Sign and verify APK
         env:
           SIGNING_KEY: ${{ secrets.SIMY_SIGNING_KEY }}
